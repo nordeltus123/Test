@@ -50,8 +50,11 @@ button,input{font:inherit;color:inherit}
 .hud{position:absolute;left:8px;top:8px;display:flex;flex-wrap:wrap;gap:6px;max-width:calc(100% - 70px);pointer-events:none}
 .chip{background:color-mix(in srgb,var(--panel) 88%,transparent);border:1px solid var(--line);border-radius:8px;padding:3px 9px 4px;line-height:1.1}
 .chip b{display:block;font-family:"Barlow Condensed",system-ui;font-size:24px;font-weight:700;font-variant-numeric:tabular-nums;white-space:nowrap}
+.chip.alert{border-color:var(--red);box-shadow:0 0 0 2px var(--red)}.chip.alert b{color:var(--red)}
 .chip small{color:var(--mut);font-size:13px;white-space:nowrap}
-.side{position:absolute;right:8px;top:8px;display:grid;gap:6px}
+.side{position:absolute;right:8px;top:8px;display:grid;gap:6px;grid-auto-flow:column;grid-template-rows:repeat(auto-fill,48px);max-height:calc(100% - 130px);direction:rtl}
+.side>*{direction:ltr}
+.side button.on{background:#ff9500;border-color:#ff9500;color:#231300}
 .side button,.nudge button{min-width:48px;min-height:48px;border-radius:10px;border:1px solid var(--line);background:var(--panel);font-size:22px;font-weight:600}
 .side button.sm{font-size:14px}
 .nudge{position:absolute;left:50%;bottom:8px;transform:translateX(-50%);display:flex;gap:6px}
@@ -68,8 +71,9 @@ button,input{font:inherit;color:inherit}
   <div class="hud">
     <div class="chip"><b id="hSpd">0.0</b><small>km/h</small></div>
     <div class="chip"><b id="hHd">—</b><small id="hSrc">rumbo</small></div>
-    <div class="chip"><b id="hAcc">—</b><small>precisión GPS</small></div>
+    <div class="chip" id="cAcc"><b id="hAcc">—</b><small id="hAccS">precisión GPS</small></div>
     <div class="chip"><b id="hArea">0.00</b><small>ha aplicadas</small></div>
+    <div class="chip" id="cSel" hidden><b id="hSel">0 %</b><small id="hSelU">aplicado</small></div>
     <div class="chip" id="cRec" hidden><b id="hRec">—</b><small id="hRecU">recinto SIGPAC</small></div>
   </div>
   <div class="side">
@@ -77,6 +81,7 @@ button,input{font:inherit;color:inherit}
     <button id="zout" aria-label="Alejar">−</button>
     <button id="view" class="sm" aria-label="Orientación del mapa">Rumbo</button>
     <button id="layers" class="sm" aria-label="Capas del mapa">Capas</button>
+    <button id="parcBtn" class="sm" aria-label="Parcelas seleccionadas">Parcelas</button>
     <button id="follow" class="sm" aria-label="Volver a mi posición" hidden>Seguir</button>
   </div>
   <div class="nudge" id="nudge" hidden>
@@ -118,6 +123,7 @@ button:focus-visible,input:focus-visible{outline:3px solid var(--yel);outline-of
 .f{display:grid;grid-template-columns:minmax(0,1fr) 110px;gap:10px;align-items:center;padding:8px 0;border-bottom:1px solid var(--line)}
 .f span small{display:block;color:var(--mut);font-size:13px}
 .f input[type=number]{width:100%;min-height:46px;font-size:18px;border-radius:8px;border:1px solid var(--line);background:var(--bg);padding:0 10px;text-align:right}
+.fh{font-family:"Barlow Condensed",system-ui;font-size:22px;margin:18px 0 0}
 .f input::-webkit-inner-spin-button{-webkit-appearance:none;margin:0}
 .f input[type=checkbox]{width:28px;height:28px;justify-self:end;accent-color:var(--grn)}
 .note{font-size:14px;color:var(--mut);margin-top:12px}
@@ -125,7 +131,12 @@ button:focus-visible,input:focus-visible{outline:3px solid var(--yel);outline-of
 .seg button{min-height:52px;border-radius:10px;border:1px solid var(--line);background:var(--bg);font-weight:600}
 .seg button.sel{background:var(--grn);border-color:var(--grn);color:#08210a}
 .kv{display:flex;justify-content:space-between;gap:12px;padding:9px 0;border-bottom:1px solid var(--line)}
-.kv span{color:var(--mut)}.kv b{text-align:right;overflow-wrap:anywhere}
+.two{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;margin-top:14px}
+.two button{min-height:54px;border-radius:10px;border:1px solid #ff9500;background:var(--bg);color:#ff9500;font-weight:600;padding:0 8px}
+.two button:disabled{opacity:.4}
+.two-seg{grid-template-columns:repeat(2,minmax(0,1fr))}
+.kv .rm{flex:none;min-height:40px;padding:0 12px;border-radius:8px;border:1px solid var(--line);background:var(--bg)}
+.kv span{color:var(--mut);flex:1}.kv b{text-align:right;overflow-wrap:anywhere;align-self:center}
 </style>
 
 <div class="sheet" id="start">
@@ -177,7 +188,23 @@ button:focus-visible,input:focus-visible{outline:3px solid var(--yel);outline-of
   <div class="card">
     <h2 id="infoTit">Recinto SIGPAC</h2>
     <div id="infoBody"></div>
-    <div class="list" style="margin-top:14px"><button id="infoClose" class="big">Cerrar</button></div>
+    <div class="two" id="infoSel" hidden><button id="iSelR"></button><button id="iSelP"></button></div>
+    <div class="list" style="margin-top:10px"><button id="infoClose" class="big">Cerrar</button></div>
+  </div>
+</div>
+
+<div class="sheet" id="parc" hidden>
+  <div class="card">
+    <h2>Parcelas</h2>
+    <p id="pSum"></p>
+    <label class="f"><span>Seleccionar tocando el mapa<small>cada toque marca o desmarca</small></span><input type="checkbox" id="pMode"></label>
+    <p style="margin:10px 0 6px">Al tocar se selecciona</p>
+    <div class="seg two-seg"><button data-selby="recinto">Solo el recinto</button><button data-selby="parcela">Parcela completa</button></div>
+    <label class="f"><span>Avisar si el apero sale<small>mientras está en «Aplicando»</small></span><input type="checkbox" id="pWarn"></label>
+    <div id="pList" style="margin-top:8px"></div>
+    <div class="two"><button id="pFit">Ver en el mapa</button><button id="pClr">Borrar selección</button></div>
+    <p class="note">Los datos son los de SIGPAC: si el uso real es distinto, declara el real en la PAC y comunica la incidencia a tu Comunidad Autónoma.</p>
+    <div class="list" style="margin-top:10px"><button id="pClose" class="big">Listo</button></div>
   </div>
 </div>
 
@@ -193,12 +220,12 @@ button:focus-visible,input:focus-visible{outline:3px solid var(--yel);outline-of
 {
 const $=id=>document.getElementById(id);
 const R=6378137,D2R=Math.PI/180;
-const DEF={width:6,overlap:0.2,latOff:0,backOff:2.5,ledStep:0.1,warn:0.5,vMin:2,compOff:0,autoCal:true,beep:true,headUp:true,day:false,base:'orto',sigpac:true,labels:true};
+const DEF={width:6,overlap:0.2,latOff:0,backOff:2.5,ledStep:0.1,warn:0.5,vMin:2,compOff:0,autoCal:true,beep:true,headUp:true,day:false,base:'orto',sigpac:true,labels:true,filt:true,selMode:false,selBy:'recinto',selWarn:true,fAcc:15,fDev:5,fVmax:40,fTurn:45,fDv:10,fN:4};
 let S={...DEF};
 try{Object.assign(S,JSON.parse(localStorage.getItem('gpsagro.set')||'{}'))}catch(e){}
 const save=()=>{try{localStorage.setItem('gpsagro.set',JSON.stringify(S))}catch(e){}};
 
-const st={o:null,p:null,prev:null,anc:null,spd:0,course:null,comp:null,hd:0,hdDraw:0,src:'—',app:false,A:null,B:null,L:null,shift:0,cov:[],area:0,trk:[],z:6,sim:false,lastFix:0,impl:null,g:null,started:false,pan:null,rec:null,sel:null};
+const st={o:null,p:null,prev:null,anc:null,spd:0,course:null,comp:null,hd:0,hdDraw:0,src:'—',app:false,A:null,B:null,L:null,shift:0,cov:[],area:0,trk:[],z:6,sim:false,lastFix:0,impl:null,g:null,started:false,pan:null,rec:null,sel:null,rej:0,rejTot:0,rejT:0,bad:[]};
 try{const ab=JSON.parse(localStorage.getItem('gpsagro.ab')||'null');if(ab&&ab.A){st.A=ab.A;st.B=ab.B;st.shift=ab.shift||0}}catch(e){}
 const saveAB=()=>{if(st.sim)return;try{localStorage.setItem('gpsagro.ab',JSON.stringify({A:st.A,B:st.B,shift:st.shift}))}catch(e){}};
 
@@ -284,14 +311,43 @@ function implAt(p,hd){
   const c={x:p.x-u.x*S.backOff+r.x*S.latOff,y:p.y-u.y*S.backOff+r.y*S.latOff};
   return {x:c.x,y:c.y,L:{x:c.x-r.x*h,y:c.y-r.y*h},R:{x:c.x+r.x*h,y:c.y+r.y*h}};
 }
+/* ---------- filtro: ¿encaja la nueva posición con el rumbo y la velocidad anteriores? ---------- */
+function check(p,gspd){
+  const q=st.prev;if(!q)return null;
+  const dt=(p.t-q.t)/1000;if(!(dt>0)||dt>5)return null;
+  if(p.acc>S.fAcc)return `precisión baja (±${p.acc.toFixed(0)} m)`;
+  const d=Math.hypot(p.x-q.x,p.y-q.y),v=d/dt,vc=(gspd!=null&&!isNaN(gspd))?gspd:v;
+  if(v*3.6>S.fVmax)return `velocidad imposible (${(v*3.6).toFixed(0)} km/h)`;
+  const moving=st.course!=null&&st.spd*3.6>=S.vMin,u=moving?hv(st.course):{x:0,y:0},s=moving?st.spd:0;
+  const dev=Math.hypot(p.x-(q.x+u.x*s*dt),p.y-(q.y+u.y*s*dt));
+  if(dev>S.fDev)return `salto de ${dev.toFixed(1)} m respecto a la posición esperada`;
+  if(moving&&d>1.5){const dc=Math.abs(adiff(norm(Math.atan2(p.x-q.x,p.y-q.y)/D2R),st.course));if(dc>S.fTurn*dt+25)return `cambio brusco de rumbo (${dc.toFixed(0)}°)`}
+  if(st.spdOk&&Math.abs(vc-st.spd)*3.6>S.fDv*dt+5)return `cambio brusco de velocidad (${(st.spd*3.6).toFixed(0)} → ${(vc*3.6).toFixed(0)} km/h)`;
+  return null;
+}
+let lastWarn=0;
+function rejectWarn(why){
+  const now=performance.now();st.rejT=now;
+  msg('Lectura GPS descartada: '+why,2500);
+  if(S.beep&&actx&&now-lastWarn>2500){lastWarn=now;try{for(const k of[0,.18]){const o=actx.createOscillator(),g=actx.createGain();o.type='square';o.frequency.value=330;g.gain.value=.08;o.connect(g);g.connect(actx.destination);o.start(actx.currentTime+k);o.stop(actx.currentTime+k+.1)}}catch(x){}}
+}
 function onFix(lat,lon,acc,gspd,ghd,t){
-  if(!st.o){setO(lat,lon);mkLine();if(st.L&&!st.sim)msg('Línea AB guardada recuperada')}
+  if(!st.o){setO(lat,lon);mkLine();rebuildSel();if(st.L&&!st.sim)msg('Línea AB guardada recuperada')}
   else if(!st.lastFix)msg('GPS conectado',1500);
-  const p={...xy(lat,lon),acc,t,lat,lon},q=st.prev;
+  const p={...xy(lat,lon),acc,t,lat,lon};
+  const why=S.filt?check(p,gspd):null;
+  if(why){
+    st.rej++;st.rejTot++;st.bad.push({x:p.x,y:p.y,t:performance.now()});if(st.bad.length>30)st.bad.shift();
+    if(st.rej<S.fN){rejectWarn(why);st.lastFix=performance.now();dirty=true;return}
+    msg(`Posición re-sincronizada tras ${st.rej} lecturas descartadas seguidas. Revisa la señal GPS.`,4000);
+    st.prev=null;st.anc=p;st.impl=null;st.spdOk=false;
+  }
+  st.rej=0;
+  const q=st.prev;
   if(q){
     const d=Math.hypot(p.x-q.x,p.y-q.y),dt=Math.max(.05,(t-q.t)/1000);
     const v=(gspd!=null&&!isNaN(gspd))?gspd:d/dt;
-    st.spd=st.spd*.5+v*.5;
+    st.spd=st.spdOk?st.spd*.5+v*.5:v;st.spdOk=true;
   }
   st.prev=p;
   if(ghd!=null&&!isNaN(ghd)&&st.spd>.5)st.course=ghd;
@@ -301,7 +357,10 @@ function onFix(lat,lon,acc,gspd,ghd,t){
   st.p=p;st.lastFix=performance.now();
   const im=implAt(p,st.hd);
   const pi=st.impl,mv=pi?Math.hypot(im.x-pi.x,im.y-pi.y):99;
-  if(st.app&&pi&&mv>.15&&mv<25){const qd=[pi.L.x,pi.L.y,pi.R.x,pi.R.y,im.R.x,im.R.y,im.L.x,im.L.y];st.cov.push(qd);st.area+=quadArea(qd)}
+  if(st.app&&pi&&mv>.15&&mv<25){const qd=[pi.L.x,pi.L.y,pi.R.x,pi.R.y,im.R.x,im.R.y,im.L.x,im.L.y];st.cov.push(qd);const qa=quadArea(qd);st.area+=qa;if(st.selF.length&&inSel((qd[0]+qd[2]+qd[4]+qd[6])/4,(qd[1]+qd[3]+qd[5]+qd[7])/4))st.areaIn+=qa}
+  const out=st.selF.length>0&&!inSel(im.x,im.y);st.out=out;
+  if(st.app&&S.selWarn&&out&&!st.wasOut){msg('El apero ha salido de las parcelas seleccionadas',3000);if(S.beep&&actx)try{const o=actx.createOscillator(),g=actx.createGain();o.frequency.value=220;g.gain.value=.15;o.connect(g);g.connect(actx.destination);o.start();o.stop(actx.currentTime+.5)}catch(x){}}
+  st.wasOut=out;
   if(!pi||mv>.15)st.impl=im;
   if(st.trk.length<100000)st.trk.push([lat,lon,t,acc,st.app?1:0]);
   locate();
@@ -373,10 +432,11 @@ function parseF(f){
   const b=[1e12,1e12,-1e12,-1e12];
   const P=polys.map(rings=>rings.map(rg=>rg.map(c=>{const q=m2ll(c),p=xy(q.lat,q.lon);
     if(p.x<b[0])b[0]=p.x;if(p.y<b[1])b[1]=p.y;if(p.x>b[2])b[2]=p.x;if(p.y>b[3])b[3]=p.y;return [p.x,p.y]})));
+  const LL=polys.map(rings=>rings.map(rg=>rg.map(c=>{const q=m2ll(c);return [+q.lon.toFixed(7),+q.lat.toFixed(7)]})));
   let big=P[0][0],ba=0,area=0;for(const poly of P){const a=ringArea(poly[0]);area+=a;if(a>ba){ba=a;big=poly[0]}}
   let cx=0,cy=0;for(const q of big){cx+=q[0];cy+=q[1]}
   const p=f.properties||{};
-  return {P,b,p,area,lx:cx/big.length,ly:cy/big.length,key:[p.provincia,p.municipio,p.agregado,p.zona,p.poligono,p.parcela,p.recinto].join(':')};
+  return {P,ll:LL,b,p,area,lx:cx/big.length,ly:cy/big.length,key:[p.provincia,p.municipio,p.agregado,p.zona,p.poligono,p.parcela,p.recinto].join(':')};
 }
 function recTile(x,y){
   const key=x+'/'+y;let t=RT.get(key);
@@ -386,7 +446,7 @@ function recTile(x,y){
   t={f:null,fail:0};RT.set(key,t);
   t.pr=fetch(`https://sigpac-hubcloud.es/mvt/recinto@3857@geojson/15/${x}/${y}.geojson`)
     .then(r=>{if(!r.ok)throw new Error(r.status);return r.json()})
-    .then(j=>{t.f=(j.features||[]).map(parseF).filter(Boolean);recOK=true;dirty=true;locate()})
+    .then(j=>{t.f=(j.features||[]).map(parseF).filter(Boolean);for(const f of t.f)f.tk=key;recOK=true;dirty=true;selFromTile(t);locate()})
     .catch(()=>{t.fail=performance.now();if(recOK===null){recOK=false;msg('No se pudo leer la información de recintos de SIGPAC; las lindes se siguen viendo en el mapa',5000)}});
   return t;
 }
@@ -443,8 +503,11 @@ function draw(){
     const r=tileRange(c,rad,15);
     if((r[1]-r[0]+1)*(r[3]-r[2]+1)<=9)for(let y=r[2];y<=r[3];y++)for(let x=r[0];x<=r[1];x++){const t=recTile(x,y);if(t.f)vis.push(...t.f)}
   }
+  if(st.rec&&S.sigpac)outline(st.rec,'#29d3ff',(st.selF.length?6:3)*px);
+  for(const f of st.selF){if(f.b[2]<c.x-rad||f.b[0]>c.x+rad||f.b[3]<c.y-rad||f.b[1]>c.y+rad)continue;
+    ctx.fillStyle='rgba(255,149,0,.3)';ctx.beginPath();for(const poly of f.P)for(const r of poly){r.forEach((q,i)=>i?ctx.lineTo(q[0],q[1]):ctx.moveTo(q[0],q[1]));ctx.closePath()}ctx.fill('evenodd');
+    outline(f,'#ff9500',2.5*px)}
   if(st.sel)outline(st.sel,'#ff3df0',3.5*px);
-  if(st.rec&&S.sigpac)outline(st.rec,'#29d3ff',3*px);
   /* superficie aplicada */
   if(st.cov.length){
     ctx.fillStyle=C.cov;ctx.beginPath();
@@ -472,11 +535,14 @@ function draw(){
     ctx.fillStyle=C.yel;ctx.beginPath();ctx.arc(a.x,a.y,7*px,0,7);ctx.fill();
     ctx.save();ctx.translate(a.x,a.y);ctx.scale(px,-px);ctx.rotate(th*D2R);ctx.fillStyle='#111';ctx.font='700 11px Barlow,sans-serif';ctx.textAlign='center';ctx.textBaseline='middle';ctx.fillText(lab,0,1);ctx.restore();
   }
+  const nowT=performance.now();
+  for(const b of st.bad){const age=(nowT-b.t)/1000;if(age>30)continue;const k=8*px;ctx.globalAlpha=1-age/30;ctx.beginPath();ctx.moveTo(b.x-k,b.y-k);ctx.lineTo(b.x+k,b.y+k);ctx.moveTo(b.x-k,b.y+k);ctx.lineTo(b.x+k,b.y-k);ctx.strokeStyle='#000';ctx.lineWidth=5.5*px;ctx.stroke();ctx.strokeStyle='#ff3b30';ctx.lineWidth=3*px;ctx.stroke()}
+  ctx.globalAlpha=1;
   if(p){
     if(p.acc){ctx.strokeStyle='#ffffff';ctx.globalAlpha=.45;ctx.lineWidth=px;ctx.beginPath();ctx.arc(p.x,p.y,p.acc,0,7);ctx.stroke();ctx.globalAlpha=1}
     const hd=st.hdDraw,u=hv(hd),r={x:u.y,y:-u.x},im=implAt(p,hd);
     ctx.strokeStyle=C.mut;ctx.lineWidth=Math.max(2*px,.12);ctx.beginPath();ctx.moveTo(p.x-u.x*1.4,p.y-u.y*1.4);ctx.lineTo(im.x,im.y);ctx.stroke();
-    ctx.strokeStyle=st.app?C.grn:'#d9dfd6';ctx.lineWidth=Math.max(6*px,.5);ctx.lineCap='round';ctx.beginPath();ctx.moveTo(im.L.x,im.L.y);ctx.lineTo(im.R.x,im.R.y);ctx.stroke();ctx.lineCap='butt';
+    ctx.strokeStyle=st.out&&st.app?'#ff3b30':st.app?C.grn:'#d9dfd6';ctx.lineWidth=Math.max(6*px,.5);ctx.lineCap='round';ctx.beginPath();ctx.moveTo(im.L.x,im.L.y);ctx.lineTo(im.R.x,im.R.y);ctx.stroke();ctx.lineCap='butt';
     const s=Math.max(1,14*px),pt=(f,l)=>[p.x+u.x*f*s+r.x*l*s,p.y+u.y*f*s+r.y*l*s];
     ctx.fillStyle=C.yel;ctx.strokeStyle='#111';ctx.lineWidth=2*px;ctx.beginPath();
     [[1.3,0],[-.9,.8],[-.5,0],[-.9,-.8]].forEach(([f,l],i)=>{const q=pt(f,l);i?ctx.lineTo(q[0],q[1]):ctx.moveTo(q[0],q[1])});
@@ -518,6 +584,9 @@ setInterval(()=>{
   $('hHd').textContent=st.p||st.comp!=null?Math.round(st.hd)+'°':'—';
   $('hSrc').textContent='rumbo · '+st.src;
   $('hAcc').textContent=st.p&&st.p.acc?'±'+st.p.acc.toFixed(1)+' m':'—';
+  $('hAccS').textContent=st.rejTot?`precisión · ${st.rejTot} descartada${st.rejTot>1?'s':''}`:'precisión GPS';
+  $('cAcc').classList.toggle('alert',performance.now()-st.rejT<3000);
+  selHud();
   $('hArea').textContent=(st.area/10000).toFixed(2);
   if(st.started&&!st.sim&&st.lastFix&&performance.now()-st.lastFix>6000)msg('Sin señal GPS…',1200);
   dirty=true;
@@ -558,6 +627,13 @@ $('view').onclick=()=>{S.headUp=!S.headUp;viewLbl();save();dirty=true};
 async function tap(sx,sy){
   if(!st.o||!center()||!S.sigpac)return;
   const w=s2w(sx,sy),q=ll(w.x,w.y);
+  if(S.selMode){
+    let r=recAt(q.lat,q.lon);if(!r.t.f){await r.t.pr;r=recAt(q.lat,q.lon)}
+    if(!r.t.f)return msg('No se ha podido consultar SIGPAC');
+    if(!r.f)return msg('No hay recinto SIGPAC en ese punto',1500);
+    selToggle(r.f,S.selBy==='parcela');return;
+  }
+  $('infoSel').hidden=true;
   const body=$('infoBody');body.textContent='Consultando SIGPAC…';$('infoTit').textContent='Recinto SIGPAC';open('info');
   let r=recAt(q.lat,q.lon);
   if(!r.t.f){await r.t.pr;r=recAt(q.lat,q.lon)}
@@ -579,8 +655,82 @@ async function tap(sx,sy){
   $('infoTit').textContent=`Recinto ${p.poligono}-${p.parcela}-${p.recinto}`;
   body.textContent='';
   for(const[k,v]of rows){const d=document.createElement('div');d.className='kv';const a=document.createElement('span'),b=document.createElement('b');a.textContent=k;b.textContent=String(v);d.append(a,b);body.appendChild(d)}
+  const f=r.f,lbl=()=>{const pk=parKey(f.key),ks=[...new Set(loadedFeats().filter(g=>parKey(g.key)===pk).map(g=>g.key))];
+    $('iSelR').textContent=SEL[f.key]?'Quitar recinto':'Seleccionar recinto';
+    $('iSelP').textContent=ks.every(k=>SEL[k])?'Quitar parcela':`Seleccionar parcela (${ks.length})`};
+  lbl();$('infoSel').hidden=false;
+  $('iSelR').onclick=()=>{selToggle(f,false);lbl()};$('iSelP').onclick=()=>{selToggle(f,true);lbl()};
 }
 $('infoClose').onclick=()=>{close('info');st.sel=null;dirty=true};
+
+/* ---------- selección de parcelas ---------- */
+let SEL={};
+try{SEL=JSON.parse(localStorage.getItem('gpsagro.sel')||'{}')||{}}catch(e){SEL={}}
+const saveSel=()=>{try{localStorage.setItem('gpsagro.sel',JSON.stringify(SEL))}catch(e){msg('No se pudo guardar la selección en el móvil')}};
+const parKey=k=>k.split(':').slice(0,6).join(':');
+st.selF=[];st.areaIn=0;st.wasOut=false;
+function loadedFeats(){const out=[];for(const t of RT.values())if(t.f)out.push(...t.f);return out}
+function selAddFeat(f){
+  if(!SEL[f.key])SEL[f.key]={p:{provincia:f.p.provincia,municipio:f.p.municipio,poligono:f.p.poligono,parcela:f.p.parcela,recinto:f.p.recinto,uso_sigpac:f.p.uso_sigpac},sup:supHa(f),parts:{}};
+  SEL[f.key].parts[f.tk]=f.ll;
+}
+function selToggle(f,whole){
+  const keys=whole?[...new Set(loadedFeats().filter(g=>parKey(g.key)===parKey(f.key)).map(g=>g.key))]:[f.key];
+  const all=keys.every(k=>SEL[k]);
+  if(all)for(const k of keys)delete SEL[k];
+  else for(const g of loadedFeats())if(keys.includes(g.key))selAddFeat(g);
+  saveSel();rebuildSel();
+  const n=keys.length,what=whole?`Parcela ${f.p.poligono}-${f.p.parcela} (${n} recinto${n>1?'s':''})`:`Recinto ${f.p.poligono}-${f.p.parcela}-${f.p.recinto}`;
+  msg(`${what} ${all?'quitado de':'añadido a'} la selección · ${selSum().n} recintos, ${selSum().ha.toFixed(2)} ha`,2500);
+  return !all;
+}
+function selFromTile(t){let ch=false;for(const f of t.f)if(SEL[f.key]&&!SEL[f.key].parts[f.tk]){SEL[f.key].parts[f.tk]=f.ll;ch=true}if(ch){saveSel();rebuildSel()}}
+function selSum(){let ha=0,n=0;for(const e of Object.values(SEL)){n++;ha+=e.sup||0}return {n,ha}}
+function rebuildSel(){
+  st.selF=[];
+  if(st.o)for(const e of Object.values(SEL))for(const P of Object.values(e.parts)){
+    const b=[1e12,1e12,-1e12,-1e12];
+    const XY=P.map(poly=>poly.map(r=>r.map(c=>{const q=xy(c[1],c[0]);if(q.x<b[0])b[0]=q.x;if(q.y<b[1])b[1]=q.y;if(q.x>b[2])b[2]=q.x;if(q.y>b[3])b[3]=q.y;return [q.x,q.y]})));
+    st.selF.push({P:XY,b});
+  }
+  st.areaIn=0;
+  if(st.selF.length)for(const q of st.cov){const cx=(q[0]+q[2]+q[4]+q[6])/4,cy=(q[1]+q[3]+q[5]+q[7])/4;if(inSel(cx,cy))st.areaIn+=quadArea(q)}
+  dirty=true;selHud();if(!$('parc').hidden)buildParc();
+}
+const inSel=(x,y)=>st.selF.some(f=>inF(x,y,f));
+function selHud(){
+  const s=selSum(),c=$('cSel');c.hidden=!s.n;if(!s.n)return;
+  const pct=s.ha>0?Math.min(100,st.areaIn/1e4/s.ha*100):0;
+  $('hSel').textContent=pct.toFixed(0)+' %';$('hSelU').textContent=`de ${s.ha.toFixed(2)} ha seleccionadas`;
+}
+function buildParc(){
+  const s=selSum();
+  $('pMode').checked=!!S.selMode;$('pWarn').checked=!!S.selWarn;
+  for(const b of document.querySelectorAll('[data-selby]'))b.classList.toggle('sel',b.dataset.selby===S.selBy);
+  $('pSum').textContent=s.n?`${s.n} recinto${s.n>1?'s':''} · ${s.ha.toFixed(2)} ha · aplicado ${(st.areaIn/1e4).toFixed(2)} ha (${s.ha>0?Math.min(100,st.areaIn/1e4/s.ha*100).toFixed(0):0}\u00a0%)`:'Ninguna parcela seleccionada todavía.';
+  const L=$('pList');L.textContent='';
+  for(const[k,e]of Object.entries(SEL).sort((a,b)=>a[0].localeCompare(b[0],undefined,{numeric:true}))){
+    const d=document.createElement('div');d.className='kv';
+    const a=document.createElement('span');a.textContent=`${e.p.poligono}-${e.p.parcela}-${e.p.recinto} · ${e.p.uso_sigpac||'—'}`;
+    const b=document.createElement('b');b.textContent=e.sup!=null?e.sup.toFixed(2)+' ha':'—';
+    const x=document.createElement('button');x.className='rm';x.textContent='Quitar';x.setAttribute('aria-label','Quitar '+a.textContent);
+    x.onclick=()=>{delete SEL[k];saveSel();rebuildSel()};
+    d.append(a,b,x);L.appendChild(d);
+  }
+  $('pFit').disabled=$('pClr').disabled=!s.n;
+}
+$('parcBtn').onclick=()=>{buildParc();open('parc')};
+$('pClose').onclick=()=>close('parc');
+$('pMode').onchange=e=>{S.selMode=e.target.checked;save();$('parcBtn').classList.toggle('on',S.selMode);if(S.selMode){close('parc');msg('Modo selección: toca los recintos del mapa para marcarlos o desmarcarlos',3500)}};
+$('pWarn').onchange=e=>{S.selWarn=e.target.checked;save()};
+for(const b of document.querySelectorAll('[data-selby]'))b.onclick=()=>{S.selBy=b.dataset.selby;save();buildParc()};
+$('pClr').onclick=()=>{SEL={};saveSel();rebuildSel()};
+$('pFit').onclick=()=>{
+  if(!st.selF.length)return;const b=[1e12,1e12,-1e12,-1e12];
+  for(const f of st.selF){b[0]=Math.min(b[0],f.b[0]);b[1]=Math.min(b[1],f.b[1]);b[2]=Math.max(b[2],f.b[2]);b[3]=Math.max(b[3],f.b[3])}
+  st.pan={x:(b[0]+b[2])/2,y:(b[1]+b[3])/2};S.headUp=false;viewLbl();save();
+  st.z=clampZ(Math.min(W/(b[2]-b[0]+20),H/(b[3]-b[1]+20))*.85);scaleBar();$('follow').hidden=false;close('parc');dirty=true;
+};
 
 /* ---------- capas ---------- */
 const ATTR={orto:'Ortofoto PNOA © IGN',mtn:'Mapa © IGN',none:''};
@@ -619,7 +769,7 @@ $('nC').onclick=()=>{if(!st.g)return;nudge(st.g.e*st.g.dir);msg('Línea centrada
 
 /* ---------- menú ---------- */
 const open=id=>{$(id).hidden=false},close=id=>{$(id).hidden=true};
-for(const id of['menu','sets','lay','info'])$(id).addEventListener('click',e=>{if(e.target.id===id)close(id)});
+for(const id of['menu','sets','lay','info','parc'])$(id).addEventListener('click',e=>{if(e.target.id===id)close(id)});
 $('bMenu').onclick=()=>open('menu');$('mClose').onclick=()=>close('menu');
 $('mSet').onclick=()=>{close('menu');buildForm();open('sets')};
 $('sClose').onclick=()=>{close('sets');guide();dirty=true};
@@ -656,22 +806,34 @@ const F=[
  ['vMin','Rumbo por GPS desde','km/h (más lento usa la brújula)',0.5,10,0.5],
  ['compOff','Corrección de la brújula','grados',-180,180,1]];
 const CB=[['autoCal','Autocalibrar brújula','con el rumbo GPS en marcha'],['beep','Aviso sonoro','pitido grave = gira a la izquierda'],['headUp','Mapa orientado al rumbo','si no, norte arriba'],['day','Modo día','alto contraste para pleno sol']];
+const FF=[
+ ['fDev','Desvío máximo','m entre la posición esperada y la recibida',1,50,0.5],
+ ['fTurn','Giro máximo','grados por segundo',5,180,5],
+ ['fDv','Cambio de velocidad máximo','km/h por segundo',1,50,1],
+ ['fVmax','Velocidad máxima','km/h',5,150,1],
+ ['fAcc','Precisión mínima aceptada','m (peor que esto se descarta)',2,100,1],
+ ['fN','Re-sincronizar tras','lecturas descartadas seguidas',2,20,1]];
+function numRow(f,k,l,sub,mn,mx,stp){
+  const row=document.createElement('label');row.className='f';
+  row.innerHTML=`<span>${l}<small>${sub}</small></span><input type="number" inputmode="decimal" min="${mn}" max="${mx}" step="${stp}">`;
+  const i=row.querySelector('input');i.value=k==='compOff'?adiff(S.compOff,0).toFixed(0):S[k];
+  i.oninput=()=>{const v=parseFloat(i.value.replace(',','.'));if(isNaN(v)||v<mn||v>mx)return;S[k]=k==='compOff'?norm(v):v;save();if(k==='width'||k==='overlap')dirty=true};
+  f.appendChild(row);
+}
+function cbRow(f,k,l,sub,after){
+  const row=document.createElement('label');row.className='f';
+  row.innerHTML=`<span>${l}<small>${sub}</small></span><input type="checkbox">`;
+  const i=row.querySelector('input');i.checked=!!S[k];
+  i.onchange=()=>{S[k]=i.checked;save();if(after)after();dirty=true};
+  f.appendChild(row);
+}
 function buildForm(){
   const f=$('form');f.textContent='';
-  for(const[k,l,s,mn,mx,stp]of F){
-    const row=document.createElement('label');row.className='f';
-    row.innerHTML=`<span>${l}<small>${s}</small></span><input type="number" inputmode="decimal" min="${mn}" max="${mx}" step="${stp}">`;
-    const i=row.querySelector('input');i.value=k==='compOff'?adiff(S.compOff,0).toFixed(0):S[k];
-    i.oninput=()=>{const v=parseFloat(i.value.replace(',','.'));if(isNaN(v)||v<mn||v>mx)return;S[k]=k==='compOff'?norm(v):v;save();if(k==='width'||k==='overlap')dirty=true};
-    f.appendChild(row);
-  }
-  for(const[k,l,s]of CB){
-    const row=document.createElement('label');row.className='f';
-    row.innerHTML=`<span>${l}<small>${s}</small></span><input type="checkbox">`;
-    const i=row.querySelector('input');i.checked=!!S[k];
-    i.onchange=()=>{S[k]=i.checked;save();if(k==='day')theme();if(k==='headUp')viewLbl();dirty=true};
-    f.appendChild(row);
-  }
+  for(const r of F)numRow(f,...r);
+  for(const[k,l,sub]of CB)cbRow(f,k,l,sub,()=>{if(k==='day')theme();if(k==='headUp')viewLbl()});
+  const h=document.createElement('h3');h.className='fh';h.textContent='Filtro de saltos GPS';f.appendChild(h);
+  cbRow(f,'filt','Comprobar cada posición','con el rumbo y la velocidad anteriores',()=>{st.rej=0});
+  for(const r of FF)numRow(f,...r);
 }
 
 /* ---------- arranque ---------- */
@@ -723,12 +885,13 @@ function simStep(){
   const ch=norm(sim.h+9+gauss()*3);st.comp=st.comp==null?ch:norm(st.comp+adiff(ch,st.comp)*.15);
   if(++sim.n%5===0){
     sim.bx=sim.bx*.995+gauss()*.05;sim.by=sim.by*.995+gauss()*.05;
-    const q=ll(sim.x+sim.bx+gauss()*.12,sim.y+sim.by+gauss()*.12);
+    const jump=sim.t>25&&Math.random()<.025?{x:8+Math.random()*10,y:6}:{x:0,y:0};
+    const q=ll(sim.x+sim.bx+gauss()*.12+jump.x,sim.y+sim.by+gauss()*.12+jump.y);
     onFix(q.lat,q.lon,2.5+Math.random(),null,null,Date.now());
   }
 }
 
-theme();viewLbl();scaleBar();marks();drawBar();attr();
+theme();viewLbl();scaleBar();marks();drawBar();attr();$('parcBtn').classList.toggle('on',!!S.selMode);selHud();
 }
 </script>
 </body>
