@@ -1,0 +1,527 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+<meta name="theme-color" content="#0b110d">
+<meta name="mobile-web-app-capable" content="yes">
+<title>GPS Agrícola</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@500;700&family=Barlow:wght@400;600&display=swap" rel="stylesheet">
+<style>
+/* VOICE: pantalla de cabina, directa, legible con guantes y al sol
+   IDEA: la barra de luces de un monitor de guiado agrícola
+   PICTURE: mapa vivo con pasadas paralelas y franja aplicada
+   COLOUR/TYPE: noche de cabina, verde cultivo, amarillo línea; Barlow Condensed para cifras
+   LAYOUT: barra arriba, mapa al centro, botones grandes abajo (o a la derecha en horizontal) */
+:root{--bg:#0b110d;--panel:#141c17;--line:#26332b;--ink:#eef3ec;--mut:#8fa197;--grn:#6cc04a;--yel:#ffd23f;--amb:#ffa62b;--red:#ff4d3d;--cov:rgba(108,192,74,.42);--map:#0f1712;--grid:#1a251e;--pass:rgba(238,243,236,.35)}
+.day{--bg:#f3f1ea;--panel:#fff;--line:#d3cfc2;--ink:#111611;--mut:#56625a;--map:#ebe7da;--cov:rgba(56,140,30,.45);--grid:#dcd7c8;--pass:rgba(17,22,17,.4);--yel:#d19a00}
+*{box-sizing:border-box;min-width:0;-webkit-tap-highlight-color:transparent}
+html,body{margin:0;height:100%;background:var(--bg);color:var(--ink);font:16px/1.4 Barlow,system-ui,sans-serif;overflow:hidden;user-select:none;-webkit-user-select:none}
+button,input{font:inherit;color:inherit}
+.num{font-family:"Barlow Condensed",system-ui,sans-serif;font-variant-numeric:tabular-nums}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+#app{display:grid;height:100dvh;grid-template:"lb" auto "map" 1fr "bar" auto/1fr}
+@media (orientation:landscape) and (max-height:620px){#app{grid-template:"lb lb" auto "map bar" 1fr/1fr 250px}#bar{grid-template-columns:1fr 1fr!important;align-content:start;border-top:0!important;border-left:1px solid var(--line)}}
+</style>
+</head>
+<body>
+<div id="app">
+
+<style>
+#lb{grid-area:lb;padding:8px 10px 6px;background:var(--panel);border-bottom:1px solid var(--line)}
+.leds{display:grid;grid-template-columns:repeat(25,minmax(0,1fr));gap:3px;height:24px}
+.led{border-radius:3px;background:var(--line);transition:background .12s}
+.led.on.g{background:var(--grn)}.led.on.y{background:var(--amb)}.led.on.r{background:var(--red)}
+.led.c{outline:1px solid var(--mut);outline-offset:-1px}
+.lbinfo{display:flex;justify-content:space-between;align-items:baseline;gap:10px;margin-top:4px}
+#steer{font-size:clamp(30px,8vw,46px);font-weight:700;line-height:1;white-space:nowrap}
+#steer.ok{color:var(--grn)}#steer.warn{color:var(--amb)}#steer.bad{color:var(--red)}
+#pass{color:var(--mut);font-size:15px;text-align:right}
+</style>
+<header id="lb">
+  <div class="leds" id="leds" aria-hidden="true"></div>
+  <div class="lbinfo"><span id="steer" class="num">—</span><span id="pass">Sin línea AB</span></div>
+</header>
+
+<style>
+#map{grid-area:map;position:relative;overflow:hidden;background:var(--map);touch-action:none}
+#cv{position:absolute;inset:0;width:100%;height:100%}
+.hud{position:absolute;left:8px;top:8px;display:flex;flex-wrap:wrap;gap:6px;max-width:calc(100% - 70px);pointer-events:none}
+.chip{background:color-mix(in srgb,var(--panel) 85%,transparent);border:1px solid var(--line);border-radius:8px;padding:3px 9px 4px;line-height:1.1}
+.chip b{display:block;font-family:"Barlow Condensed",system-ui;font-size:24px;font-weight:700;font-variant-numeric:tabular-nums;white-space:nowrap}
+.chip small{color:var(--mut);font-size:13px;white-space:nowrap}
+.side{position:absolute;right:8px;top:8px;display:grid;gap:6px}
+.side button,.nudge button{min-width:48px;min-height:48px;border-radius:10px;border:1px solid var(--line);background:var(--panel);font-size:22px;font-weight:600}
+.side button.sm{font-size:14px}
+.nudge{position:absolute;left:50%;bottom:8px;transform:translateX(-50%);display:flex;gap:6px}
+.nudge button{font-size:15px;padding:0 12px;white-space:nowrap}
+.nudge[hidden]{display:none}
+.scale{position:absolute;left:10px;bottom:68px;font-size:13px;color:var(--mut);border-bottom:2px solid var(--mut);text-align:center;pointer-events:none}
+.msg{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);max-width:86%;background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:12px 16px;font-size:17px;text-align:center;opacity:0;transition:opacity .25s;pointer-events:none}
+.msg.show{opacity:.96}
+</style>
+<main id="map">
+  <canvas id="cv"></canvas>
+  <div class="hud">
+    <div class="chip"><b id="hSpd">0.0</b><small>km/h</small></div>
+    <div class="chip"><b id="hHd">—</b><small id="hSrc">rumbo</small></div>
+    <div class="chip"><b id="hAcc">—</b><small>precisión GPS</small></div>
+    <div class="chip"><b id="hArea">0.00</b><small>ha aplicadas</small></div>
+  </div>
+  <div class="side">
+    <button id="zin" aria-label="Acercar">+</button>
+    <button id="zout" aria-label="Alejar">−</button>
+    <button id="view" class="sm" aria-label="Orientación del mapa">Rumbo</button>
+  </div>
+  <div class="nudge" id="nudge" hidden>
+    <button id="nL">◀ Línea</button>
+    <button id="nC">Centrar aquí</button>
+    <button id="nR">Línea ▶</button>
+  </div>
+  <div id="scale" class="scale"></div>
+  <div id="msg" class="msg" role="status"></div>
+</main>
+
+<style>
+#bar{grid-area:bar;display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:6px;padding:8px;background:var(--panel);border-top:1px solid var(--line);padding-bottom:max(8px,env(safe-area-inset-bottom))}
+.b{min-height:58px;border-radius:12px;border:1px solid var(--line);background:var(--bg);font-weight:600;font-size:17px}
+.b:active{filter:brightness(1.3)}
+.b.set{border-color:var(--yel);color:var(--yel)}
+.b.app.on{background:var(--grn);color:#08210a;border-color:var(--grn)}
+button:focus-visible,input:focus-visible{outline:3px solid var(--yel);outline-offset:2px}
+</style>
+<nav id="bar">
+  <button id="bA" class="b">Punto A</button>
+  <button id="bB" class="b">Punto B</button>
+  <button id="bApp" class="b app">Aplicar</button>
+  <button id="bMenu" class="b">Más</button>
+</nav>
+</div>
+
+<style>
+.sheet{position:fixed;inset:0;background:rgba(0,0,0,.55);display:grid;place-items:center;padding:14px;z-index:10}
+.sheet[hidden]{display:none}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:16px;width:min(520px,100%);max-height:calc(100dvh - 28px);overflow:auto;padding:18px}
+.card h2{font-family:"Barlow Condensed",system-ui;font-size:32px;line-height:1.05;margin:0 0 8px}
+.card p{margin:0 0 12px;color:var(--mut)}
+.list{display:grid;gap:8px}
+.list button{min-height:52px;border-radius:10px;border:1px solid var(--line);background:var(--bg);text-align:left;padding:0 14px;font-size:17px}
+.big{min-height:62px!important;font-size:19px!important;font-weight:600;text-align:center!important}
+.go{background:var(--grn)!important;color:#08210a;border-color:var(--grn)!important}
+.f{display:grid;grid-template-columns:minmax(0,1fr) 110px;gap:10px;align-items:center;padding:8px 0;border-bottom:1px solid var(--line)}
+.f span small{display:block;color:var(--mut);font-size:13px}
+.f input[type=number]{width:100%;min-height:46px;font-size:18px;border-radius:8px;border:1px solid var(--line);background:var(--bg);padding:0 10px;text-align:right}
+.f input::-webkit-inner-spin-button{-webkit-appearance:none;margin:0}
+.f input[type=checkbox]{width:28px;height:28px;justify-self:end;accent-color:var(--grn)}
+.note{font-size:14px;color:var(--mut);margin-top:12px}
+</style>
+
+<div class="sheet" id="start">
+  <div class="card">
+    <h2>GPS Agrícola</h2>
+    <p>Guiado por pasadas paralelas con el GPS y la brújula del móvil. Marca el punto A al inicio de la primera pasada y el B al final; la barra te dirá cuánto corregir.</p>
+    <div class="list">
+      <button class="big go" id="goReal">Iniciar GPS y brújula</button>
+      <button class="big" id="goSim">Probar en simulación</button>
+    </div>
+    <p class="note">El GPS de un móvil suele dar entre 2 y 5 m de precisión y la posición deriva con los minutos: sirve para abonar, sulfatar o tratar con anchos grandes, no para sembrar. Usa «Centrar aquí» para reajustar la línea. Coloca el móvil lejos de metales y altavoces y deja la pantalla encendida.</p>
+  </div>
+</div>
+
+<div class="sheet" id="menu" hidden>
+  <div class="card">
+    <h2>Opciones</h2>
+    <div class="list">
+      <button id="mSet">Ajustes del apero y la barra</button>
+      <button id="mHead">Línea desde A con el rumbo actual</button>
+      <button id="mCal">Calibrar brújula ahora con el rumbo GPS</button>
+      <button id="mClrAB">Borrar línea AB</button>
+      <button id="mClrCov">Borrar superficie aplicada</button>
+      <button id="mGpx">Exportar recorrido (GPX)</button>
+      <button id="mFull">Pantalla completa</button>
+      <button id="mClose" class="big">Cerrar</button>
+    </div>
+    <p class="note">La barra de luces se enciende hacia el lado al que tienes que girar: sigue la luz hasta que solo quede la central.</p>
+  </div>
+</div>
+
+<div class="sheet" id="sets" hidden>
+  <div class="card">
+    <h2>Ajustes</h2>
+    <div id="form"></div>
+    <div class="list" style="margin-top:14px"><button id="sClose" class="big">Listo</button></div>
+  </div>
+</div>
+
+<script>
+{
+const $=id=>document.getElementById(id);
+const R=6378137,D2R=Math.PI/180;
+const DEF={width:6,overlap:0.2,latOff:0,backOff:2.5,ledStep:0.1,warn:0.5,vMin:2,compOff:0,autoCal:true,beep:true,headUp:true,day:false};
+let S={...DEF};
+try{Object.assign(S,JSON.parse(localStorage.getItem('gpsagro.set')||'{}'))}catch(e){}
+const save=()=>{try{localStorage.setItem('gpsagro.set',JSON.stringify(S))}catch(e){}};
+
+const st={o:null,p:null,prev:null,anc:null,spd:0,course:null,comp:null,hd:0,hdDraw:0,src:'—',app:false,A:null,B:null,L:null,shift:0,cov:[],area:0,trk:[],z:6,sim:false,lastFix:0,impl:null,g:null,started:false};
+try{const ab=JSON.parse(localStorage.getItem('gpsagro.ab')||'null');if(ab&&ab.A){st.A=ab.A;st.B=ab.B;st.shift=ab.shift||0}}catch(e){}
+const saveAB=()=>{if(st.sim)return;try{localStorage.setItem('gpsagro.ab',JSON.stringify({A:st.A,B:st.B,shift:st.shift}))}catch(e){}};
+
+const norm=a=>((a%360)+360)%360;
+const adiff=(a,b)=>{const d=norm(a-b);return d>180?d-360:d};
+const hv=h=>({x:Math.sin(h*D2R),y:Math.cos(h*D2R)});
+const setO=(lat,lon)=>{st.o={lat,lon,c:Math.cos(lat*D2R)}};
+const xy=(lat,lon)=>({x:(lon-st.o.lon)*D2R*R*st.o.c,y:(lat-st.o.lat)*D2R*R});
+const ll=(x,y)=>({lat:st.o.lat+y/R/D2R,lon:st.o.lon+x/(R*st.o.c)/D2R});
+const spacing=()=>Math.max(.1,S.width-S.overlap);
+
+function mkLine(){
+  st.L=null;
+  if(!st.A||!st.B||!st.o)return;
+  const a=xy(st.A.lat,st.A.lon),b=xy(st.B.lat,st.B.lon),dx=b.x-a.x,dy=b.y-a.y,len=Math.hypot(dx,dy);
+  if(len<1)return;
+  const u={x:dx/len,y:dy/len};
+  st.L={a,b,u,r:{x:u.y,y:-u.x},h:norm(Math.atan2(dx,dy)/D2R)};
+}
+
+/* ---------- mensajes ---------- */
+let msgT=0;
+function msg(t,ms=3500){const m=$('msg');m.textContent=t;m.classList.add('show');clearTimeout(msgT);if(ms)msgT=setTimeout(()=>m.classList.remove('show'),ms)}
+
+/* ---------- barra de luces ---------- */
+const leds=[];
+for(let i=0;i<25;i++){const d=document.createElement('div'),k=Math.abs(i-12);d.className='led';d.dataset.c=k<=3?'g':k<=7?'y':'r';$('leds').appendChild(d);leds.push(d)}
+function drawBar(){
+  const g=st.g,el=$('steer');
+  leds.forEach((d,i)=>{d.className='led '+d.dataset.c+(i===12?' c':'')});
+  if(!g){el.textContent='—';el.className='num';$('pass').textContent=st.A?'Avanza y marca B':'Sin línea AB';return}
+  const a=Math.abs(g.e),n=Math.min(12,Math.ceil(a/S.ledStep));
+  if(a<S.ledStep){leds[12].classList.add('on');leds[12].dataset.c='g';leds[12].className='led g c on';el.textContent='En línea'}
+  else{
+    for(let j=1;j<=n;j++)leds[g.e>0?12-j:12+j].classList.add('on');
+    el.textContent=g.e>0?'◀ '+a.toFixed(2)+' m':a.toFixed(2)+' m ▶';
+  }
+  el.className='num '+(a<S.warn/2?'ok':a<S.warn?'warn':'bad');
+  const sh=st.shift?` · ajuste ${st.shift>0?'+':''}${st.shift.toFixed(2)} m`:'';
+  $('pass').textContent=`Pasada ${g.k} · Δrumbo ${g.he.toFixed(0)}°${sh}`;
+  beep(g.e);
+}
+let actx=null,lastBeep=0;
+function beep(e){
+  if(!S.beep||!actx||Math.abs(e)<S.warn)return;
+  const now=performance.now();if(now-lastBeep<1400)return;lastBeep=now;
+  try{const o=actx.createOscillator(),gn=actx.createGain();o.frequency.value=e>0?520:820;gn.gain.value=.15;o.connect(gn);gn.connect(actx.destination);o.start();o.stop(actx.currentTime+.15)}catch(x){}
+}
+
+/* ---------- rumbo: GPS en marcha, brújula parado ---------- */
+function updHeading(){
+  const kmh=st.spd*3.6;
+  if(st.course!=null&&kmh>=S.vMin){
+    if(st.comp!=null&&S.autoCal){const err=adiff(st.course,st.comp+S.compOff);if(Math.abs(err)<60)S.compOff=norm(S.compOff+err*.03)}
+    st.hd=st.course;st.src='GPS';
+  }else if(st.comp!=null){st.hd=norm(st.comp+S.compOff);st.src='brújula'}
+  else if(st.course!=null){st.hd=st.course;st.src='GPS'}
+}
+function compassFrom(e){
+  if(e.webkitCompassHeading!=null)return e.webkitCompassHeading;
+  if(e.alpha==null||(e.type==='deviceorientation'&&!e.absolute))return null;
+  const a=e.alpha,b=e.beta||0,g=e.gamma||0;
+  if(Math.abs(b)>45||Math.abs(g)>45){
+    /* móvil en vertical: dirección hacia la que mira la cámara trasera */
+    const x=b*D2R,y=g*D2R,z=a*D2R,cX=Math.cos(x),cY=Math.cos(y),cZ=Math.cos(z),sX=Math.sin(x),sY=Math.sin(y),sZ=Math.sin(z);
+    const Vx=-cZ*sY-sZ*sX*cY,Vy=-sZ*sY+cZ*sX*cY;
+    return norm(Math.atan2(Vx,Vy)/D2R);
+  }
+  const ang=(screen.orientation&&screen.orientation.angle)||window.orientation||0;
+  return norm(360-a+ang);
+}
+function onOri(e){
+  if(st.sim)return;
+  const h=compassFrom(e);if(h==null)return;
+  st.comp=st.comp==null?h:norm(st.comp+adiff(h,st.comp)*.15);
+  if(st.spd*3.6<S.vMin){updHeading();guide()}
+}
+
+/* ---------- cada posición GPS ---------- */
+function quadArea(q){let s=0;for(let i=0;i<8;i+=2){const j=(i+2)%8;s+=q[i]*q[j+1]-q[j]*q[i+1]}return Math.abs(s)/2}
+function implAt(p,hd){
+  const u=hv(hd),r={x:u.y,y:-u.x},h=S.width/2;
+  const c={x:p.x-u.x*S.backOff+r.x*S.latOff,y:p.y-u.y*S.backOff+r.y*S.latOff};
+  return {x:c.x,y:c.y,L:{x:c.x-r.x*h,y:c.y-r.y*h},R:{x:c.x+r.x*h,y:c.y+r.y*h}};
+}
+function onFix(lat,lon,acc,gspd,ghd,t){
+  if(!st.o){setO(lat,lon);mkLine();if(st.L&&!st.sim)msg('Línea AB guardada recuperada')}
+  else if(!st.lastFix)msg('GPS conectado',1500);
+  const p={...xy(lat,lon),acc,t,lat,lon},q=st.prev;
+  if(q){
+    const d=Math.hypot(p.x-q.x,p.y-q.y),dt=Math.max(.05,(t-q.t)/1000);
+    const v=(gspd!=null&&!isNaN(gspd))?gspd:d/dt;
+    st.spd=st.spd*.5+v*.5;
+  }
+  st.prev=p;
+  if(ghd!=null&&!isNaN(ghd)&&st.spd>.5)st.course=ghd;
+  else if(st.anc){const dx=p.x-st.anc.x,dy=p.y-st.anc.y;if(Math.hypot(dx,dy)>1.5){st.course=norm(Math.atan2(dx,dy)/D2R);st.anc=p}}
+  else st.anc=p;
+  updHeading();
+  st.p=p;st.lastFix=performance.now();
+  const im=implAt(p,st.hd);
+  const pi=st.impl,mv=pi?Math.hypot(im.x-pi.x,im.y-pi.y):99;
+  if(st.app&&pi&&mv>.15&&mv<25){const qd=[pi.L.x,pi.L.y,pi.R.x,pi.R.y,im.R.x,im.R.y,im.L.x,im.L.y];st.cov.push(qd);st.area+=quadArea(qd)}
+  if(!pi||mv>.15)st.impl=im;
+  if(st.trk.length<100000)st.trk.push([lat,lon,t,acc,st.app?1:0]);
+  guide();
+}
+function guide(){
+  const L=st.L,p=st.p;
+  if(!L||!p){st.g=null;drawBar();$('nudge').hidden=true;return}
+  const u=hv(st.hd),r={x:u.y,y:-u.x},sp=spacing();
+  const gx=p.x+r.x*S.latOff,gy=p.y+r.y*S.latOff;
+  const d=(gx-L.a.x)*L.r.x+(gy-L.a.y)*L.r.y-st.shift;
+  const k=Math.round(d/sp),e=d-k*sp;
+  const dir=(u.x*L.u.x+u.y*L.u.y)>=0?1:-1;
+  st.g={k,e:e*dir,dir,he:adiff(st.hd,dir>0?L.h:L.h+180)};
+  $('nudge').hidden=false;
+  drawBar();
+}
+
+/* ---------- mapa ---------- */
+const cv=$('cv'),ctx=cv.getContext('2d');
+let W=0,H=0,dpr=1,C={};
+function theme(){document.body.classList.toggle('day',S.day);const cs=getComputedStyle(document.body);for(const k of['map','grid','cov','yel','grn','mut','ink','red','pass','panel'])C[k]=cs.getPropertyValue('--'+k).trim();document.querySelector('meta[name=theme-color]').content=S.day?'#f3f1ea':'#0b110d'}
+const ro=new ResizeObserver(()=>{dpr=window.devicePixelRatio||1;W=cv.clientWidth;H=cv.clientHeight;cv.width=Math.round(W*dpr);cv.height=Math.round(H*dpr);dirty=true});
+ro.observe($('map'));
+let dirty=true,lastDraw=0;
+function draw(){
+  ctx.setTransform(dpr,0,0,dpr,0,0);
+  ctx.fillStyle=C.map;ctx.fillRect(0,0,W,H);
+  const p=st.p;if(!p)return;
+  const z=st.z,th=S.headUp?st.hdDraw:0,px=1/z,rad=Math.hypot(W,H)/z;
+  ctx.save();
+  ctx.translate(W/2,S.headUp?H*.66:H/2);ctx.rotate(-th*D2R);ctx.scale(z,-z);ctx.translate(-p.x,-p.y);
+  /* cuadrícula */
+  const gs=z>6?5:z>1.5?10:z>.4?50:200;
+  ctx.strokeStyle=C.grid;ctx.lineWidth=px;ctx.beginPath();
+  for(let x=Math.floor((p.x-rad)/gs)*gs;x<p.x+rad;x+=gs){ctx.moveTo(x,p.y-rad);ctx.lineTo(x,p.y+rad)}
+  for(let y=Math.floor((p.y-rad)/gs)*gs;y<p.y+rad;y+=gs){ctx.moveTo(p.x-rad,y);ctx.lineTo(p.x+rad,y)}
+  ctx.stroke();
+  /* superficie aplicada */
+  if(st.cov.length){
+    ctx.fillStyle=C.cov;ctx.beginPath();
+    for(const q of st.cov){if(Math.abs(q[0]-p.x)>rad+30||Math.abs(q[1]-p.y)>rad+30)continue;ctx.moveTo(q[0],q[1]);ctx.lineTo(q[2],q[3]);ctx.lineTo(q[4],q[5]);ctx.lineTo(q[6],q[7]);ctx.closePath()}
+    ctx.fill();
+  }
+  /* recorrido */
+  const tr=st.trk,n0=Math.max(0,tr.length-3000);
+  if(tr.length-n0>1){ctx.strokeStyle=C.mut;ctx.globalAlpha=.5;ctx.lineWidth=1.2*px;ctx.beginPath();for(let i=n0;i<tr.length;i++){const a=xy(tr[i][0],tr[i][1]);i===n0?ctx.moveTo(a.x,a.y):ctx.lineTo(a.x,a.y)}ctx.stroke();ctx.globalAlpha=1}
+  /* pasadas */
+  const L=st.L;
+  if(L){
+    const sp=spacing(),kc=st.g?st.g.k:0,n=Math.min(40,Math.ceil(rad/sp)+1);
+    for(let k=kc-n;k<=kc+n;k++){
+      const off=k*sp+st.shift,ox=L.a.x+L.r.x*off,oy=L.a.y+L.r.y*off,t=(p.x-ox)*L.u.x+(p.y-oy)*L.u.y;
+      ctx.beginPath();ctx.moveTo(ox+L.u.x*(t-rad),oy+L.u.y*(t-rad));ctx.lineTo(ox+L.u.x*(t+rad),oy+L.u.y*(t+rad));
+      if(k===kc){ctx.strokeStyle=C.yel;ctx.lineWidth=Math.max(3*px,.25);ctx.setLineDash([])}
+      else{ctx.strokeStyle=C.pass;ctx.lineWidth=(k===0?2.2:1.3)*px;ctx.setLineDash([8*px,7*px])}
+      ctx.stroke();
+    }
+    ctx.setLineDash([]);
+  }
+  for(const [P,lab] of [[st.A,'A'],[st.B,'B']]){
+    if(!P)continue;const a=xy(P.lat,P.lon);
+    ctx.fillStyle=C.yel;ctx.beginPath();ctx.arc(a.x,a.y,7*px,0,7);ctx.fill();
+    ctx.save();ctx.translate(a.x,a.y);ctx.scale(px,-px);ctx.rotate(th*D2R);ctx.fillStyle=C.panel;ctx.font='700 11px Barlow,sans-serif';ctx.textAlign='center';ctx.textBaseline='middle';ctx.fillText(lab,0,1);ctx.restore();
+  }
+  /* precisión */
+  if(p.acc){ctx.strokeStyle=C.mut;ctx.globalAlpha=.45;ctx.lineWidth=px;ctx.beginPath();ctx.arc(p.x,p.y,p.acc,0,7);ctx.stroke();ctx.globalAlpha=1}
+  /* apero */
+  const hd=st.hdDraw,u=hv(hd),r={x:u.y,y:-u.x},im=implAt(p,hd);
+  ctx.strokeStyle=C.mut;ctx.lineWidth=Math.max(2*px,.12);ctx.beginPath();ctx.moveTo(p.x-u.x*1.4,p.y-u.y*1.4);ctx.lineTo(im.x,im.y);ctx.stroke();
+  ctx.strokeStyle=st.app?C.grn:C.mut;ctx.lineWidth=Math.max(6*px,.5);ctx.lineCap='round';ctx.beginPath();ctx.moveTo(im.L.x,im.L.y);ctx.lineTo(im.R.x,im.R.y);ctx.stroke();ctx.lineCap='butt';
+  /* tractor */
+  const s=Math.max(1,14*px);
+  const pt=(f,l)=>[p.x+u.x*f*s+r.x*l*s,p.y+u.y*f*s+r.y*l*s];
+  ctx.fillStyle=C.yel;ctx.strokeStyle=C.panel;ctx.lineWidth=2*px;ctx.beginPath();
+  [[1.3,0],[-.9,.8],[-.5,0],[-.9,-.8]].forEach(([f,l],i)=>{const q=pt(f,l);i?ctx.lineTo(q[0],q[1]):ctx.moveTo(q[0],q[1])});
+  ctx.closePath();ctx.fill();ctx.stroke();
+  ctx.restore();
+  /* norte */
+  if(S.headUp){
+    ctx.save();ctx.translate(W-30,H-30);ctx.rotate(-th*D2R);ctx.fillStyle=C.red;ctx.beginPath();ctx.moveTo(0,-14);ctx.lineTo(6,2);ctx.lineTo(-6,2);ctx.fill();
+    ctx.fillStyle=C.ink;ctx.font='600 12px Barlow,sans-serif';ctx.textAlign='center';ctx.fillText('N',0,15);ctx.restore();
+  }
+}
+function scaleBar(){
+  const nice=[1,2,5,10,20,50,100,200,500,1000,2000];let m=nice[0];
+  for(const v of nice)if(v*st.z<=110)m=v;
+  $('scale').style.width=Math.round(m*st.z)+'px';$('scale').textContent=m>=1000?m/1000+' km':m+' m';
+}
+function loop(now){
+  requestAnimationFrame(loop);
+  const d=adiff(st.hd,st.hdDraw);
+  if(Math.abs(d)>.05){st.hdDraw=norm(st.hdDraw+d*.2);dirty=true}
+  if(now-lastDraw<66)return;
+  if(dirty||st.p&&now-lastDraw>500){draw();lastDraw=now;dirty=false}
+}
+requestAnimationFrame(loop);
+
+/* ---------- indicadores ---------- */
+setInterval(()=>{
+  $('hSpd').textContent=(st.spd*3.6).toFixed(1);
+  $('hHd').textContent=st.p||st.comp!=null?Math.round(st.hd)+'°':'—';
+  $('hSrc').textContent='rumbo · '+st.src;
+  $('hAcc').textContent=st.p&&st.p.acc?'±'+st.p.acc.toFixed(1)+' m':'—';
+  $('hArea').textContent=(st.area/10000).toFixed(2);
+  if(st.started&&!st.sim&&st.lastFix&&performance.now()-st.lastFix>6000)msg('Sin señal GPS…',1200);
+  dirty=true;
+},300);
+setInterval(save,30000);
+
+/* ---------- zoom y gestos ---------- */
+const zoom=f=>{st.z=Math.min(60,Math.max(.25,st.z*f));scaleBar();dirty=true};
+$('zin').onclick=()=>zoom(1.4);$('zout').onclick=()=>zoom(1/1.4);
+$('map').addEventListener('wheel',e=>{e.preventDefault();zoom(e.deltaY<0?1.15:1/1.15)},{passive:false});
+let pinch=null;
+$('map').addEventListener('touchstart',e=>{if(e.touches.length===2){const[a,b]=e.touches;pinch={d:Math.hypot(a.clientX-b.clientX,a.clientY-b.clientY),z:st.z}}},{passive:true});
+$('map').addEventListener('touchmove',e=>{if(pinch&&e.touches.length===2){const[a,b]=e.touches;const d=Math.hypot(a.clientX-b.clientX,a.clientY-b.clientY);st.z=Math.min(60,Math.max(.25,pinch.z*d/pinch.d));scaleBar();dirty=true}},{passive:true});
+$('map').addEventListener('touchend',()=>{pinch=null},{passive:true});
+const viewLbl=()=>{$('view').textContent=S.headUp?'Rumbo':'Norte'};
+$('view').onclick=()=>{S.headUp=!S.headUp;viewLbl();save();dirty=true};
+
+/* ---------- botones principales ---------- */
+const guidePt=()=>{const u=hv(st.hd),r={x:u.y,y:-u.x};return ll(st.p.x+r.x*S.latOff,st.p.y+r.y*S.latOff)};
+function marks(){$('bA').classList.toggle('set',!!st.A);$('bB').classList.toggle('set',!!st.B)}
+$('bA').onclick=()=>{
+  if(!st.p)return msg('Esperando posición GPS…');
+  st.A=guidePt();st.B=null;st.shift=0;st.L=null;saveAB();guide();marks();dirty=true;
+  msg('Punto A marcado. Recorre la primera pasada en línea recta y marca B.');
+};
+$('bB').onclick=()=>{
+  if(!st.A)return msg('Marca primero el punto A');
+  if(!st.p)return msg('Esperando posición GPS…');
+  const g=guidePt(),a=xy(st.A.lat,st.A.lon),b=xy(g.lat,g.lon);
+  if(Math.hypot(b.x-a.x,b.y-a.y)<10)return msg('Aléjate al menos 10 m del punto A');
+  st.B=g;st.shift=0;mkLine();saveAB();guide();marks();dirty=true;
+  msg('Línea AB creada. Pasadas cada '+spacing().toFixed(2)+' m');
+};
+$('bApp').onclick=()=>{st.app=!st.app;st.impl=null;$('bApp').classList.toggle('on',st.app);$('bApp').textContent=st.app?'Aplicando':'Aplicar';dirty=true};
+const nudge=v=>{if(!st.g)return;st.shift+=v;saveAB();guide();dirty=true};
+$('nL').onclick=()=>nudge(-.1*st.g.dir);
+$('nR').onclick=()=>nudge(.1*st.g.dir);
+$('nC').onclick=()=>{if(!st.g)return;nudge(st.g.e*st.g.dir);msg('Línea centrada en tu posición',1500)};
+
+/* ---------- menú ---------- */
+const open=id=>{$(id).hidden=false},close=id=>{$(id).hidden=true};
+for(const id of['menu','sets'])$(id).addEventListener('click',e=>{if(e.target.id===id)close(id)});
+$('bMenu').onclick=()=>open('menu');$('mClose').onclick=()=>close('menu');
+$('mSet').onclick=()=>{close('menu');buildForm();open('sets')};
+$('sClose').onclick=()=>{close('sets');guide();dirty=true};
+$('mHead').onclick=()=>{
+  close('menu');if(!st.A)return msg('Marca primero el punto A');if(!st.p)return msg('Esperando posición GPS…');
+  const a=xy(st.A.lat,st.A.lon),u=hv(st.hd);st.B=ll(a.x+u.x*100,a.y+u.y*100);st.shift=0;mkLine();saveAB();guide();marks();dirty=true;
+  msg('Línea creada desde A con rumbo '+Math.round(st.hd)+'°');
+};
+$('mCal').onclick=()=>{
+  close('menu');
+  if(st.comp==null)return msg('No llegan datos de la brújula');
+  if(st.course==null||st.spd*3.6<S.vMin)return msg('Avanza en línea recta por encima de '+S.vMin+' km/h y vuelve a pulsar');
+  S.compOff=norm(st.course-st.comp);save();msg('Brújula corregida '+adiff(S.compOff,0).toFixed(0)+'°');
+};
+$('mClrAB').onclick=()=>{close('menu');st.A=st.B=st.L=null;st.shift=0;saveAB();guide();marks();dirty=true;msg('Línea AB borrada')};
+$('mClrCov').onclick=()=>{close('menu');st.cov=[];st.area=0;st.impl=null;dirty=true;msg('Superficie aplicada borrada')};
+$('mFull').onclick=()=>{close('menu');const d=document.documentElement;(d.requestFullscreen?d.requestFullscreen():Promise.reject()).catch(()=>msg('Este navegador no permite pantalla completa'))};
+$('mGpx').onclick=()=>{
+  close('menu');if(!st.trk.length)return msg('Aún no hay recorrido');
+  const pts=st.trk.map(t=>`<trkpt lat="${t[0].toFixed(7)}" lon="${t[1].toFixed(7)}"><time>${new Date(t[2]).toISOString()}</time></trkpt>`).join('\n');
+  const s=`<?xml version="1.0" encoding="UTF-8"?>\n<gpx version="1.1" creator="GPS Agricola" xmlns="http://www.topografix.com/GPX/1/1"><trk><name>Recorrido</name><trkseg>\n${pts}\n</trkseg></trk></gpx>`;
+  const n=new Date(),f=x=>String(x).padStart(2,'0'),name=`recorrido-${n.getFullYear()}${f(n.getMonth()+1)}${f(n.getDate())}-${f(n.getHours())}${f(n.getMinutes())}.gpx`;
+  const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([s],{type:'application/gpx+xml'}));a.download=name;document.body.appendChild(a);a.click();a.remove();
+};
+
+/* ---------- ajustes ---------- */
+const F=[
+ ['width','Ancho de trabajo','metros del apero',0.5,60,0.1],
+ ['overlap','Solape entre pasadas','metros que se pisan (negativo = hueco)',-3,5,0.05],
+ ['latOff','Desplazamiento lateral del apero','m, positivo a la derecha',-10,10,0.05],
+ ['backOff','Distancia del móvil al apero','m hacia atrás',-10,30,0.1],
+ ['ledStep','Sensibilidad de la barra','m por cada luz',0.02,1,0.01],
+ ['warn','Aviso a partir de','m de desvío',0.05,5,0.05],
+ ['vMin','Rumbo por GPS desde','km/h (más lento usa la brújula)',0.5,10,0.5],
+ ['compOff','Corrección de la brújula','grados',-180,180,1]];
+const CB=[['autoCal','Autocalibrar brújula','con el rumbo GPS en marcha'],['beep','Aviso sonoro','pitido grave = gira a la izquierda'],['headUp','Mapa orientado al rumbo','si no, norte arriba'],['day','Modo día','alto contraste para pleno sol']];
+function buildForm(){
+  const f=$('form');f.textContent='';
+  for(const[k,l,s,mn,mx,stp]of F){
+    const row=document.createElement('label');row.className='f';
+    row.innerHTML=`<span>${l}<small>${s}</small></span><input type="number" inputmode="decimal" min="${mn}" max="${mx}" step="${stp}">`;
+    const i=row.querySelector('input');i.value=k==='compOff'?adiff(S.compOff,0).toFixed(0):S[k];
+    i.oninput=()=>{const v=parseFloat(i.value.replace(',','.'));if(isNaN(v)||v<mn||v>mx)return;S[k]=k==='compOff'?norm(v):v;save();if(k==='width'||k==='overlap')dirty=true};
+    f.appendChild(row);
+  }
+  for(const[k,l,s]of CB){
+    const row=document.createElement('label');row.className='f';
+    row.innerHTML=`<span>${l}<small>${s}</small></span><input type="checkbox">`;
+    const i=row.querySelector('input');i.checked=!!S[k];
+    i.onchange=()=>{S[k]=i.checked;save();if(k==='day')theme();if(k==='headUp')viewLbl();dirty=true};
+    f.appendChild(row);
+  }
+}
+
+/* ---------- arranque ---------- */
+let wl=null;
+async function wake(){try{wl=await navigator.wakeLock.request('screen')}catch(e){}}
+document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible'&&st.started)wake()});
+async function start(sim){
+  close('start');st.started=true;
+  try{actx=new(window.AudioContext||window.webkitAudioContext)()}catch(e){}
+  wake();
+  if(sim)return simStart();
+  if(!window.isSecureContext)return msg('Abre la app desde una dirección https:// para poder usar el GPS',0);
+  if(!('geolocation' in navigator))return msg('Este navegador no da acceso al GPS',0);
+  if(window.DeviceOrientationEvent&&typeof DeviceOrientationEvent.requestPermission==='function'){try{await DeviceOrientationEvent.requestPermission()}catch(e){}}
+  addEventListener('ondeviceorientationabsolute' in window?'deviceorientationabsolute':'deviceorientation',onOri);
+  navigator.geolocation.watchPosition(
+    pos=>{const c=pos.coords;onFix(c.latitude,c.longitude,c.accuracy,c.speed,c.heading,pos.timestamp)},
+    err=>msg(err.code===1?'Permiso de ubicación denegado: actívalo en los ajustes del navegador':'GPS: '+err.message,6000),
+    {enableHighAccuracy:true,maximumAge:0,timeout:30000});
+  msg('Buscando satélites…',0);
+}
+$('goReal').onclick=()=>start(false);
+$('goSim').onclick=()=>start(true);
+
+/* ---------- simulación ---------- */
+const sim={x:0,y:0,h:35,v:2.5,k:0,s:1,len:150,bx:0,by:0,t:0,ref:null,n:0};
+const gauss=()=>Math.sqrt(-2*Math.log(Math.random()||1e-9))*Math.cos(2*Math.PI*Math.random());
+function simStart(){
+  st.sim=true;st.A=st.B=st.L=null;st.shift=0;marks();
+  setO(41.6561,-0.8773);
+  setInterval(simStep,100);
+  msg('Simulación: pulsa «Punto A», espera unos segundos y pulsa «Punto B»',6000);
+}
+function simStep(){
+  const dt=.1,L=st.L;sim.t+=dt;
+  let want=35+4*Math.sin(sim.t/9);
+  if(L){
+    const sp=spacing(),hu=hv(sim.h),r={x:hu.y,y:-hu.x};
+    const gx=sim.x+r.x*S.latOff,gy=sim.y+r.y*S.latOff;
+    const d=(gx-L.a.x)*L.r.x+(gy-L.a.y)*L.r.y-st.shift,a=(sim.x-L.a.x)*L.u.x+(sim.y-L.a.y)*L.u.y;
+    if(sim.ref!==L){sim.ref=L;sim.k=Math.round(d/sp);sim.s=(hu.x*L.u.x+hu.y*L.u.y)>=0?1:-1;sim.len=Math.max(a+100,150)}
+    if(sim.s>0&&a>sim.len){sim.s=-1;sim.k++}else if(sim.s<0&&a<0){sim.s=1;sim.k++}
+    const e=d-sim.k*sp,base=sim.s>0?L.h:L.h+180;
+    want=base-sim.s*Math.atan(.35*e)/D2R+2.5*Math.sin(sim.t/6);
+  }
+  const mx=sim.v/5/D2R*dt,dh=Math.max(-mx,Math.min(mx,adiff(want,sim.h)));
+  sim.h=norm(sim.h+dh);
+  const u=hv(sim.h);sim.x+=u.x*sim.v*dt;sim.y+=u.y*sim.v*dt;
+  const ch=norm(sim.h+9+gauss()*3);st.comp=st.comp==null?ch:norm(st.comp+adiff(ch,st.comp)*.15);
+  if(++sim.n%5===0){
+    sim.bx=sim.bx*.995+gauss()*.05;sim.by=sim.by*.995+gauss()*.05;
+    const q=ll(sim.x+sim.bx+gauss()*.12,sim.y+sim.by+gauss()*.12);
+    onFix(q.lat,q.lon,2.5+Math.random(),null,null,Date.now());
+  }
+}
+
+theme();viewLbl();scaleBar();marks();drawBar();
+}
+</script>
+</body>
+</html>
