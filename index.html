@@ -63,6 +63,10 @@ button,input{font:inherit;color:inherit}
 .attr{position:absolute;left:10px;bottom:62px;font-size:11px;color:#fff;text-shadow:0 0 3px #000,0 0 2px #000;pointer-events:none;max-width:calc(100% - 70px);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .chip[hidden],.side button[hidden]{display:none}
 .scale{position:absolute;left:10px;bottom:80px;font-size:13px;color:var(--mut);border-bottom:2px solid var(--mut);text-align:center;pointer-events:none}
+.selbar{position:absolute;left:8px;right:64px;top:8px;display:flex;align-items:center;gap:10px;background:#ff9500;color:#231300;border-radius:12px;padding:8px 8px 8px 14px}
+.selbar[hidden]{display:none}.selbar span{flex:1}.selbar b{display:block;font-size:17px}.selbar small{font-size:13px}
+.selbar button{min-height:48px;padding:0 18px;border-radius:10px;border:0;background:#231300;color:#ffb340;font-weight:700;font-size:17px}
+#map.selmode .hud{visibility:hidden}
 .msg{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);max-width:86%;background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:12px 16px;font-size:17px;text-align:center;opacity:0;transition:opacity .25s;pointer-events:none}
 .msg.show{opacity:.96}
 </style>
@@ -91,6 +95,7 @@ button,input{font:inherit;color:inherit}
   </div>
   <div id="scale" class="scale"></div>
   <div id="attr" class="attr"></div>
+  <div id="selBar" class="selbar" hidden><span><b>Toca la parcela</b><small>Otro toque la quita. Puedes elegir varias.</small></span><button id="selDone">Hecho</button></div>
   <div id="msg" class="msg" role="status"></div>
 </main>
 
@@ -127,7 +132,7 @@ button:focus-visible,input:focus-visible{outline:3px solid var(--yel);outline-of
 .f input::-webkit-inner-spin-button{-webkit-appearance:none;margin:0}
 .f input[type=checkbox]{width:28px;height:28px;justify-self:end;accent-color:var(--grn)}
 .note{font-size:14px;color:var(--mut);margin-top:12px}
-.seg{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px;margin-bottom:8px}
+.seg{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px;margin-bottom:8px}
 .seg button{min-height:52px;border-radius:10px;border:1px solid var(--line);background:var(--bg);font-weight:600}
 .seg button.sel{background:var(--grn);border-color:var(--grn);color:#08210a}
 .kv{display:flex;justify-content:space-between;gap:12px;padding:9px 0;border-bottom:1px solid var(--line)}
@@ -155,6 +160,7 @@ button:focus-visible,input:focus-visible{outline:3px solid var(--yel);outline-of
   <div class="card">
     <h2>Opciones</h2>
     <div class="list">
+      <button id="mWork">Elegir parcela de trabajo</button>
       <button id="mSet">Ajustes del apero y la barra</button>
       <button id="mHead">Línea desde A con el rumbo actual</button>
       <button id="mCal">Calibrar brújula ahora con el rumbo GPS</button>
@@ -174,6 +180,7 @@ button:focus-visible,input:focus-visible{outline:3px solid var(--yel);outline-of
     <p>Fondo del mapa</p>
     <div class="seg">
       <button data-base="orto">Ortofoto</button>
+      <button data-base="dark">Oscuro</button>
       <button data-base="mtn">Mapa IGN</button>
       <button data-base="none">Sin fondo</button>
     </div>
@@ -190,6 +197,19 @@ button:focus-visible,input:focus-visible{outline:3px solid var(--yel);outline-of
     <div id="infoBody"></div>
     <div class="two" id="infoSel" hidden><button id="iSelR"></button><button id="iSelP"></button></div>
     <div class="list" style="margin-top:10px"><button id="infoClose" class="big">Cerrar</button></div>
+  </div>
+</div>
+
+<div class="sheet" id="work" hidden>
+  <div class="card">
+    <h2>¿En qué parcela vas a trabajar?</h2>
+    <p>La parcela elegida se resalta en el mapa, cuenta el porcentaje trabajado y te avisa si el apero sale de ella.</p>
+    <div class="list">
+      <button class="big go" id="wHere">La parcela donde estoy ahora</button>
+      <button class="big" id="wMap">Elegirla tocando el mapa</button>
+      <button class="big" id="wKeep" hidden></button>
+      <button class="big" id="wNone">Trabajar sin parcela</button>
+    </div>
   </div>
 </div>
 
@@ -332,7 +352,7 @@ function rejectWarn(why){
   if(S.beep&&actx&&now-lastWarn>2500){lastWarn=now;try{for(const k of[0,.18]){const o=actx.createOscillator(),g=actx.createGain();o.type='square';o.frequency.value=330;g.gain.value=.08;o.connect(g);g.connect(actx.destination);o.start(actx.currentTime+k);o.stop(actx.currentTime+k+.1)}}catch(x){}}
 }
 function onFix(lat,lon,acc,gspd,ghd,t){
-  if(!st.o){setO(lat,lon);mkLine();rebuildSel();if(st.L&&!st.sim)msg('Línea AB guardada recuperada')}
+  if(!st.o){setO(lat,lon);mkLine();rebuildSel();setTimeout(()=>{if($('start').hidden&&!S.selMode)openWork()},1200);if(st.L&&!st.sim)msg('Línea AB guardada recuperada')}
   else if(!st.lastFix)msg('GPS conectado',1500);
   const p={...xy(lat,lon),acc,t,lat,lon};
   const why=S.filt?check(p,gspd):null;
@@ -388,8 +408,18 @@ const ty2lat=(y,n)=>Math.atan(Math.sinh(Math.PI*(1-2*y/n)))/D2R;
 const SRC={
   orto:(z,x,y)=>`https://www.ign.es/wmts/pnoa-ma?request=GetTile&service=WMTS&VERSION=1.0.0&Layer=OI.OrthoimageCoverage&Style=default&Format=image/jpeg&TileMatrixSet=GoogleMapsCompatible&TileMatrix=${z}&TileRow=${y}&TileCol=${x}`,
   mtn:(z,x,y)=>`https://www.ign.es/wmts/mapa-raster?request=GetTile&service=WMTS&VERSION=1.0.0&Layer=MTN&Style=default&Format=image/jpeg&TileMatrixSet=GoogleMapsCompatible&TileMatrix=${z}&TileRow=${y}&TileCol=${x}`,
+  dark:(z,x,y)=>`https://www.ign.es/wmts/ign-base?service=WMTS&request=GetTile&version=1.0.0&Format=image/jpeg&layer=IGNBaseTodo&style=default&tilematrixset=GoogleMapsCompatible&TileMatrix=${z}&TileRow=${y}&TileCol=${x}`,
   sig:(z,x,y)=>{const s=2*MW/2**z,x0=-MW+x*s,y1=MW-y*s;return `https://sigpac-hubcloud.es/wms?SERVICE=WMS&VERSION=1.1.1&REQUEST=GetMap&LAYERS=AU.Sigpac:recinto&STYLES=&SRS=EPSG:3857&BBOX=${x0},${y1-s},${x0+s},${y1}&WIDTH=256&HEIGHT=256&FORMAT=image/png&TRANSPARENT=true`}
 };
+const MAXZ={orto:20,mtn:17,dark:17,sig:20};
+const FILT={dark:'invert(1) hue-rotate(180deg) saturate(.55) brightness(.95) contrast(.86)'};
+const canFilter='filter' in CanvasRenderingContext2D.prototype;
+function darken(img){
+  const cv2=document.createElement('canvas');cv2.width=cv2.height=256;const g=cv2.getContext('2d');
+  if(canFilter){g.filter=FILT.dark;g.drawImage(img,0,0,256,256)}
+  else{g.drawImage(img,0,0,256,256);g.globalCompositeOperation='difference';g.fillStyle='#fff';g.fillRect(0,0,256,256)}
+  return cv2;
+}
 const TC=new Map();
 function tile(k,z,x,y){
   const key=k+'/'+z+'/'+x+'/'+y;let t=TC.get(key);
@@ -397,7 +427,7 @@ function tile(k,z,x,y){
   if(t){TC.delete(key);TC.set(key,t);return t}
   if(TC.size>700)TC.delete(TC.keys().next().value);
   const img=new Image();t={img,ok:false,err:0};
-  img.onload=()=>{t.ok=true;dirty=true};img.onerror=()=>{t.err=performance.now()};
+  img.onload=()=>{if(FILT[k])try{t.img=darken(img)}catch(e){}t.ok=true;dirty=true};img.onerror=()=>{t.err=performance.now()};
   img.src=SRC[k](z,x,y);TC.set(key,t);return t;
 }
 const peek=(k,z,x,y)=>{const t=TC.get(k+'/'+z+'/'+x+'/'+y);return t&&t.ok?t:null};
@@ -409,16 +439,18 @@ function blit(img,Z,x,y,sx,sy,ss){
 function tileRange(c,rad,Z){const a=ll(c.x-rad,c.y-rad),b=ll(c.x+rad,c.y+rad),n=2**Z;
   return [Math.floor(lon2tx(a.lon,n)),Math.floor(lon2tx(b.lon,n)),Math.floor(lat2ty(b.lat,n)),Math.floor(lat2ty(a.lat,n))]}
 function drawTiles(c,rad){
-  let Z=Math.max(3,Math.min(20,Math.round(Math.log2(156543.034*st.o.c*st.z*1.3)))),r;
-  for(;;){r=tileRange(c,rad,Z);if((r[1]-r[0]+1)*(r[3]-r[2]+1)<=110||Z<=3)break;Z--}
-  const lay=[];if(S.base!=='none')lay.push(S.base);if(S.sigpac&&Z>=14)lay.push('sig');
-  for(const k of lay)for(let y=r[2];y<=r[3];y++)for(let x=r[0];x<=r[1];x++){
+  let Z0=Math.max(3,Math.min(20,Math.round(Math.log2(156543.034*st.o.c*st.z*1.3))));
+  for(;;){const r=tileRange(c,rad,Z0);if((r[1]-r[0]+1)*(r[3]-r[2]+1)<=110||Z0<=3)break;Z0--}
+  const lay=[];if(S.base!=='none')lay.push(S.base);
+  if(S.sigpac&&Z0>=14&&!(S.base==='dark'&&recOK===true))lay.push('sig');
+  for(const k of lay){const Z=Math.min(Z0,MAXZ[k]),r=tileRange(c,rad,Z);
+  for(let y=r[2];y<=r[3];y++)for(let x=r[0];x<=r[1];x++){
     const t=tile(k,Z,x,y);
     if(t.ok){blit(t.img,Z,x,y,0,0,256);continue}
     if(k==='sig')continue;
     for(let d=1;d<=5;d++){const f=2**d,px=Math.floor(x/f),py=Math.floor(y/f),pt=peek(k,Z-d,px,py);
       if(pt){const s=256/f;blit(pt.img,Z,x,y,(x-px*f)*s,(y-py*f)*s,s);break}}
-  }
+  }}
 }
 
 /* ---------- recintos SIGPAC en vectorial (información, recinto actual, etiquetas) ---------- */
@@ -484,7 +516,7 @@ function w2s(x,y){const c=center(),t=-viewTh()*D2R,dx=(x-c.x)*st.z,dy=-(y-c.y)*s
 function s2w(sx,sy){const c=center(),t=viewTh()*D2R,vx=sx-W/2,vy=sy-anchorY();return {x:c.x+(vx*Math.cos(t)-vy*Math.sin(t))/st.z,y:c.y-(vx*Math.sin(t)+vy*Math.cos(t))/st.z}}
 function draw(){
   ctx.setTransform(dpr,0,0,dpr,0,0);
-  ctx.fillStyle=C.map;ctx.fillRect(0,0,W,H);
+  ctx.fillStyle=S.base==='dark'?'#1b1e25':C.map;ctx.fillRect(0,0,W,H);
   const c=center(),p=st.p;if(!c)return;
   const z=st.z,th=viewTh(),px=1/z,rad=Math.hypot(W,Math.max(anchorY(),H-anchorY()))/z+5;
   ctx.save();
@@ -499,9 +531,14 @@ function draw(){
   }
   /* recintos vectoriales visibles (para etiquetas) */
   const vis=[];
-  if(S.sigpac&&recOK!==false&&z>=.8){
+  if(S.sigpac&&recOK!==false&&z>=.35){
     const r=tileRange(c,rad,15);
-    if((r[1]-r[0]+1)*(r[3]-r[2]+1)<=9)for(let y=r[2];y<=r[3];y++)for(let x=r[0];x<=r[1];x++){const t=recTile(x,y);if(t.f)vis.push(...t.f)}
+    if((r[1]-r[0]+1)*(r[3]-r[2]+1)<=12)for(let y=r[2];y<=r[3];y++)for(let x=r[0];x<=r[1];x++){const t=recTile(x,y);if(t.f)vis.push(...t.f)}
+  }
+  if(S.base==='dark'&&vis.length){
+    ctx.strokeStyle='rgba(214,222,235,.42)';ctx.lineWidth=Math.max(1,1.2)*px;ctx.lineJoin='round';ctx.beginPath();
+    for(const f of vis){if(f.b[2]<c.x-rad||f.b[0]>c.x+rad||f.b[3]<c.y-rad||f.b[1]>c.y+rad)continue;for(const poly of f.P)for(const r of poly){r.forEach((q,i)=>i?ctx.lineTo(q[0],q[1]):ctx.moveTo(q[0],q[1]));ctx.closePath()}}
+    ctx.stroke();
   }
   if(st.rec&&S.sigpac)outline(st.rec,'#29d3ff',(st.selF.length?6:3)*px);
   for(const f of st.selF){if(f.b[2]<c.x-rad||f.b[0]>c.x+rad||f.b[3]<c.y-rad||f.b[1]>c.y+rad)continue;
@@ -521,7 +558,9 @@ function draw(){
   const L=st.L;
   if(L){
     const sp=spacing(),kc=st.g?st.g.k:0,n=Math.min(40,Math.ceil(rad/sp)+1);
+    const dense=sp*z<10;
     for(let k=kc-n;k<=kc+n;k++){
+      if(dense&&k!==kc&&k!==0)continue;
       const off=k*sp+st.shift,ox=L.a.x+L.r.x*off,oy=L.a.y+L.r.y*off,t=(c.x-ox)*L.u.x+(c.y-oy)*L.u.y;
       ctx.beginPath();ctx.moveTo(ox+L.u.x*(t-rad),oy+L.u.y*(t-rad));ctx.lineTo(ox+L.u.x*(t+rad),oy+L.u.y*(t+rad));
       if(k===kc){ctx.strokeStyle=C.yel;ctx.lineWidth=Math.max(3*px,.25);ctx.setLineDash([])}
@@ -681,7 +720,7 @@ function selToggle(f,whole){
   else for(const g of loadedFeats())if(keys.includes(g.key))selAddFeat(g);
   saveSel();rebuildSel();
   const n=keys.length,what=whole?`Parcela ${f.p.poligono}-${f.p.parcela} (${n} recinto${n>1?'s':''})`:`Recinto ${f.p.poligono}-${f.p.parcela}-${f.p.recinto}`;
-  msg(`${what} ${all?'quitado de':'añadido a'} la selección · ${selSum().n} recintos, ${selSum().ha.toFixed(2)} ha`,2500);
+  {const t=selSum();msg(`${what} ${all?'quitado de':'añadido a'} la selección · ${t.n} recinto${t.n===1?'':'s'}, ${t.ha.toFixed(2)} ha`,2500)}
   return !all;
 }
 function selFromTile(t){let ch=false;for(const f of t.f)if(SEL[f.key]&&!SEL[f.key].parts[f.tk]){SEL[f.key].parts[f.tk]=f.ll;ch=true}if(ch){saveSel();rebuildSel()}}
@@ -701,7 +740,8 @@ const inSel=(x,y)=>st.selF.some(f=>inF(x,y,f));
 function selHud(){
   const s=selSum(),c=$('cSel');c.hidden=!s.n;if(!s.n)return;
   const pct=s.ha>0?Math.min(100,st.areaIn/1e4/s.ha*100):0;
-  $('hSel').textContent=pct.toFixed(0)+' %';$('hSelU').textContent=`de ${s.ha.toFixed(2)} ha seleccionadas`;
+  const ps=[...new Set(Object.keys(SEL).map(parKey))];
+  $('hSel').textContent=pct.toFixed(0)+' %';$('hSelU').textContent=ps.length===1?`de ${s.ha.toFixed(2)} ha · parcela ${ps[0].split(':')[4]}-${ps[0].split(':')[5]}`:`de ${s.ha.toFixed(2)} ha seleccionadas`;
 }
 function buildParc(){
   const s=selSum();
@@ -721,7 +761,7 @@ function buildParc(){
 }
 $('parcBtn').onclick=()=>{buildParc();open('parc')};
 $('pClose').onclick=()=>close('parc');
-$('pMode').onchange=e=>{S.selMode=e.target.checked;save();$('parcBtn').classList.toggle('on',S.selMode);if(S.selMode){close('parc');msg('Modo selección: toca los recintos del mapa para marcarlos o desmarcarlos',3500)}};
+$('pMode').onchange=e=>{setSelMode(e.target.checked);if(S.selMode)close('parc')};
 $('pWarn').onchange=e=>{S.selWarn=e.target.checked;save()};
 for(const b of document.querySelectorAll('[data-selby]'))b.onclick=()=>{S.selBy=b.dataset.selby;save();buildParc()};
 $('pClr').onclick=()=>{SEL={};saveSel();rebuildSel()};
@@ -732,8 +772,36 @@ $('pFit').onclick=()=>{
   st.z=clampZ(Math.min(W/(b[2]-b[0]+20),H/(b[3]-b[1]+20))*.85);scaleBar();$('follow').hidden=false;close('parc');dirty=true;
 };
 
+/* ---------- parcela de trabajo ---------- */
+function setSelMode(on){
+  S.selMode=on;save();$('parcBtn').classList.toggle('on',on);$('selBar').hidden=!on;$('map').classList.toggle('selmode',on);
+  $('selBar').querySelector('b').textContent=S.selBy==='parcela'?'Toca la parcela':'Toca los recintos';
+}
+function workSummary(){
+  const s=selSum();if(!s.n)return 'Sin parcela de trabajo';
+  const ps=[...new Set(Object.keys(SEL).map(parKey))];
+  const name=ps.length===1?`parcela ${ps[0].split(':')[4]}-${ps[0].split(':')[5]}`:`${ps.length} parcelas`;
+  return `Trabajando en ${name} · ${s.ha.toFixed(2)} ha`;
+}
+function openWork(){
+  const s=selSum(),k=$('wKeep');k.hidden=!s.n;if(s.n)k.textContent=`Seguir con la selección actual (${s.ha.toFixed(2)} ha)`;
+  open('work');
+}
+$('wHere').onclick=async()=>{
+  if(!st.p)return msg('Esperando posición GPS…');
+  let r=recAt(st.p.lat,st.p.lon);if(!r.t.f){msg('Consultando SIGPAC…',0);await r.t.pr;r=recAt(st.p.lat,st.p.lon)}
+  if(!r.t.f)return msg('No se ha podido consultar SIGPAC');
+  if(!r.f)return msg('No estás dentro de ningún recinto SIGPAC. Elige la parcela en el mapa.',3500);
+  close('work');SEL={};selToggle(r.f,true);st.pan=null;$('follow').hidden=true;msg(workSummary(),3000);
+};
+$('wMap').onclick=()=>{close('work');SEL={};saveSel();rebuildSel();S.selBy='parcela';setSelMode(true);if(st.z>2){st.z=1.5;scaleBar()}dirty=true};
+$('wKeep').onclick=()=>{close('work');msg(workSummary(),2500)};
+$('wNone').onclick=()=>{close('work');SEL={};saveSel();rebuildSel()};
+$('selDone').onclick=()=>{setSelMode(false);st.pan=null;$('follow').hidden=true;dirty=true;msg(workSummary(),3000)};
+$('mWork').onclick=()=>{close('menu');openWork()};
+
 /* ---------- capas ---------- */
-const ATTR={orto:'Ortofoto PNOA © IGN',mtn:'Mapa © IGN',none:''};
+const ATTR={orto:'Ortofoto PNOA © IGN',mtn:'Mapa © IGN',dark:'IGN Base CC BY 4.0 scne.es',none:''};
 function attr(){$('attr').textContent=[ATTR[S.base],S.sigpac?'Recintos SIGPAC © FEGA':''].filter(Boolean).join(' · ')}
 function buildLayers(){
   for(const b of document.querySelectorAll('[data-base]'))b.classList.toggle('sel',b.dataset.base===S.base);
@@ -769,7 +837,7 @@ $('nC').onclick=()=>{if(!st.g)return;nudge(st.g.e*st.g.dir);msg('Línea centrada
 
 /* ---------- menú ---------- */
 const open=id=>{$(id).hidden=false},close=id=>{$(id).hidden=true};
-for(const id of['menu','sets','lay','info','parc'])$(id).addEventListener('click',e=>{if(e.target.id===id)close(id)});
+for(const id of['menu','sets','lay','info','parc','work'])$(id).addEventListener('click',e=>{if(e.target.id===id)close(id)});
 $('bMenu').onclick=()=>open('menu');$('mClose').onclick=()=>close('menu');
 $('mSet').onclick=()=>{close('menu');buildForm();open('sets')};
 $('sClose').onclick=()=>{close('sets');guide();dirty=true};
@@ -863,7 +931,7 @@ const sim={x:0,y:0,h:35,v:2.5,k:0,s:1,len:150,bx:0,by:0,t:0,ref:null,n:0};
 const gauss=()=>Math.sqrt(-2*Math.log(Math.random()||1e-9))*Math.cos(2*Math.PI*Math.random());
 function simStart(){
   st.sim=true;st.A=st.B=st.L=null;st.shift=0;marks();
-  setO(41.9605,-5.0230);
+  setO(41.9605,-5.0230);rebuildSel();setTimeout(()=>{if(!S.selMode)openWork()},2000);
   setInterval(simStep,100);
   msg('Simulación: pulsa «Punto A», espera unos segundos y pulsa «Punto B»',6000);
 }
@@ -891,7 +959,7 @@ function simStep(){
   }
 }
 
-theme();viewLbl();scaleBar();marks();drawBar();attr();$('parcBtn').classList.toggle('on',!!S.selMode);selHud();
+theme();viewLbl();scaleBar();marks();drawBar();attr();setSelMode(!!S.selMode);selHud();
 }
 </script>
 </body>
